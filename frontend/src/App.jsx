@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowUpRight, Check, ChevronRight, ClipboardList, CreditCard, FileImage,
-  Leaf, LogOut, MapPin, Menu, Plus, QrCode, Route as RouteIcon, Search,
+  Leaf, LogOut, MapPin, Menu, Plus, QrCode, Recycle, Route as RouteIcon, Search,
   ShieldCheck, Trash2, Truck, Users, Wallet, X
 } from 'lucide-react';
 import { api, getErrorMessage, getPhotoUrl } from './api.js';
@@ -176,7 +176,7 @@ function Login({ onLogin, message, setMessage }) {
           <div className="absolute -right-20 top-24 h-80 w-80 rounded-full border border-white/10" />
           <div className="absolute -right-4 top-40 h-56 w-56 rounded-full border border-white/10" />
           <div className="relative flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10"><Leaf size={23} /></div>
+            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10"><Recycle size={23} /></div>
             <span className="text-sm font-bold tracking-wide">BALUNIJUK BERSIH</span>
           </div>
           <div className="relative max-w-md">
@@ -192,7 +192,7 @@ function Login({ onLogin, message, setMessage }) {
         </div>
         <div className="flex items-center px-6 py-10 sm:px-12 md:px-12">
           <div className="mx-auto w-full max-w-sm">
-            <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-2xl bg-forest-50 text-forest-700 md:hidden"><Leaf size={25} /></div>
+            <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-2xl bg-forest-50 text-forest-700 md:hidden"><Recycle size={25} /></div>
             <p className="text-sm font-semibold text-forest-600">Selamat datang</p>
             <h2 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Masuk ke sistem</h2>
             <p className="mt-2 text-sm leading-6 text-stone-500">Masukkan nama lengkap dan nomor telepon. Akun Warga akan dibuat otomatis jika belum terdaftar.</p>
@@ -304,6 +304,7 @@ function App() {
   const [routeForm, setRouteForm] = useState(emptyRoute);
   const [editingRouteId, setEditingRouteId] = useState(null);
   const [editingDumpId, setEditingDumpId] = useState(null);
+  const [selectedDumpReport, setSelectedDumpReport] = useState(null);
   const [cleanupNotes, setCleanupNotes] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -620,14 +621,36 @@ function App() {
     );
   }
 
+  function useCurrentGpsLocation() {
+    if (!navigator.geolocation) {
+      return showNotice('Perangkat ini tidak mendukung GPS.', true);
+    }
+    setLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setSelectedPoint({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude
+        });
+        setLoading(false);
+        showNotice('Lokasi GPS berhasil diambil.');
+      },
+      () => {
+        setLoading(false);
+        showNotice('Izin GPS ditolak atau gagal diambil. Kamu tetap bisa langsung kirim laporan.', true);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
   function submitDump(event) {
     event.preventDefault();
-    if (!selectedPoint) return showNotice('Pilih titik lokasi laporan pada peta.', true);
     if (!dumpForm.photo) return showNotice('Pilih foto bukti terlebih dahulu.', true);
+    const pointToUse = selectedPoint || { lat: -2.064, lng: 106.062 };
     const body = new FormData();
     body.append('description', dumpForm.description);
-    body.append('lat', selectedPoint.lat);
-    body.append('lng', selectedPoint.lng);
+    body.append('lat', pointToUse.lat);
+    body.append('lng', pointToUse.lng);
     body.append('photo', dumpForm.photo);
     perform(
       () => api.post('/dumps', body),
@@ -1001,34 +1024,184 @@ function App() {
                     <span className="flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full bg-emerald-200" />Rute</span>
                   </div>
                 </div>
-                <div className="h-[340px]"><MapView overview={overview} /></div>
+                <div className="h-[340px]"><MapView overview={overview} selectedPoint={selectedDumpReport ? { lat: Number(selectedDumpReport.lat), lng: Number(selectedDumpReport.lng) } : null} /></div>
               </Panel>
+
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,.75fr)]">
+                <Panel className="p-5">
+                  <SectionHeading
+                    title="Daftar laporan TPS liar"
+                    description={`${overview.dumps?.length || 0} laporan masuk — klik salah satu laporan untuk melihat detail & foto.`}
+                  />
+                  {overview.dumps?.length ? (
+                    <div className="space-y-2.5">
+                      {overview.dumps.map((dump) => {
+                        const isSelected = selectedDumpReport?.dump_id === dump.dump_id;
+                        return (
+                          <button
+                            key={dump.dump_id}
+                            type="button"
+                            onClick={() => setSelectedDumpReport(dump)}
+                            className={`flex w-full items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition ${
+                              isSelected
+                                ? 'border-forest-600 bg-forest-50/50 ring-2 ring-forest-200'
+                                : 'border-stone-200/80 bg-stone-50/50 hover:border-forest-500 hover:bg-white'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-start gap-3">
+                              {dump.photo_url ? (
+                                <img
+                                  src={getPhotoUrl(dump.photo_url)}
+                                  alt="Foto TPS liar"
+                                  className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 object-cover"
+                                />
+                              ) : (
+                                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400">
+                                  <FileImage size={18} />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-ink">
+                                  Laporan #{dump.dump_id} · {dump.reporter_name || 'Warga'}
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 text-xs text-stone-600">
+                                  {dump.description}
+                                </p>
+                                <p className="mt-1 text-[11px] text-stone-400">
+                                  {Number(dump.lat).toFixed(4)}, {Number(dump.lng).toFixed(4)}
+                                  {dump.created_at ? ` · ${new Date(dump.created_at).toLocaleDateString('id-ID')}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="shrink-0">
+                              <StatusBadge status={dump.status} />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <EmptyState>Belum ada laporan TPS liar yang masuk.</EmptyState>
+                  )}
+                </Panel>
+
+                <Panel className="h-fit p-5">
+                  <SectionHeading
+                    title="Detail laporan TPS liar"
+                    description={selectedDumpReport ? `Menampilkan Laporan #${selectedDumpReport.dump_id}` : 'Klik laporan di sebelah kiri untuk melihat isi lengkap.'}
+                  />
+                  {selectedDumpReport ? (
+                    <div className="space-y-4">
+                      {selectedDumpReport.photo_url ? (
+                        <a href={getPhotoUrl(selectedDumpReport.photo_url)} target="_blank" rel="noreferrer" className="block">
+                          <img
+                            src={getPhotoUrl(selectedDumpReport.photo_url)}
+                            alt="Bukti foto laporan TPS liar"
+                            className="h-48 w-full rounded-xl border border-stone-200 object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <EmptyState>Tidak ada foto bukti pada laporan ini.</EmptyState>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-stone-500">Status laporan</span>
+                        <StatusBadge status={selectedDumpReport.status} />
+                      </div>
+
+                      <div className="rounded-xl bg-stone-50 p-3.5 text-xs space-y-1.5">
+                        <p className="font-semibold text-ink">Pelapor: {selectedDumpReport.reporter_name || 'Warga'}</p>
+                        <p className="text-stone-500">
+                          Koordinat: {Number(selectedDumpReport.lat).toFixed(5)}, {Number(selectedDumpReport.lng).toFixed(5)}
+                        </p>
+                        {selectedDumpReport.created_at && (
+                          <p className="text-stone-500">
+                            Waktu: {new Date(selectedDumpReport.created_at).toLocaleString('id-ID')}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-semibold text-stone-500">Deskripsi / patokan lokasi</p>
+                        <p className="mt-1 rounded-xl border border-stone-200/80 bg-white p-3 text-sm text-stone-700">
+                          {selectedDumpReport.description}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {selectedDumpReport.status === 'REPORTED' && (
+                          <PrimaryButton
+                            type="button"
+                            disabled={loading}
+                            className="flex-1 py-2 text-xs"
+                            onClick={() => {
+                              perform(
+                                () => api.patch(`/dumps/${selectedDumpReport.dump_id}/status`, { status: 'IN_PROGRESS' }),
+                                'Laporan mulai diproses.'
+                              );
+                              setSelectedDumpReport({ ...selectedDumpReport, status: 'IN_PROGRESS' });
+                            }}
+                          >
+                            <Truck size={14} /> Proses Laporan
+                          </PrimaryButton>
+                        )}
+                        {selectedDumpReport.status !== 'CLEANED' && (
+                          <SecondaryButton
+                            type="button"
+                            disabled={loading}
+                            className="flex-1 py-2 text-xs"
+                            onClick={() => {
+                              perform(
+                                () => api.patch(`/dumps/${selectedDumpReport.dump_id}/status`, { status: 'CLEANED' }),
+                                'Laporan ditandai selesai dibersihkan.'
+                              );
+                              setSelectedDumpReport({ ...selectedDumpReport, status: 'CLEANED' });
+                            }}
+                          >
+                            <Check size={14} /> Tandai Selesai
+                          </SecondaryButton>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <EmptyState>Belum ada laporan yang dipilih.</EmptyState>
+                  )}
+                </Panel>
+              </div>
             </div>
           )}
 
-          {session.role === 'ADMIN' && activeTab === 'Kontainer' && (
-            <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_350px]">
+         {session.role === 'ADMIN' && activeTab === 'Kontainer' && (
+            <div className="grid gap-5 grid-cols-1">
               <div className="space-y-5">
                 <Panel className="overflow-hidden">
                   <div className="border-b border-stone-100 px-5 py-4"><h2 className="font-semibold text-ink">Peta kontainer</h2><p className="mt-1 text-xs text-stone-500">Klik titik peta untuk memilih atau memperbarui koordinat.</p></div>
                   <div className="h-[380px]"><MapView overview={overview} onMapClick={onMapClick} selectedPoint={selectedPoint} /></div>
                 </Panel>
-                <Panel className="p-5">
-                  <SectionHeading title="Daftar kontainer" description={`${registeredBins.length} titik terdaftar`} />
-                  <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs text-stone-400"><tr><th className="pb-3 font-medium">Kode</th><th className="pb-3 font-medium">Kapasitas</th><th className="pb-3 font-medium">Status</th><th className="pb-3 font-medium">Lokasi</th><th className="pb-3" /></tr></thead><tbody className="divide-y divide-stone-100">{registeredBins.map((bin) => <tr key={bin.bin_id}><td className="py-3 font-semibold">{bin.bin_code}</td><td className="py-3">{bin.capacity} L</td><td className="py-3"><StatusBadge status={bin.status} /></td><td className="py-3 text-xs text-stone-500">{Number(bin.lat).toFixed(4)}, {Number(bin.lng).toFixed(4)}</td><td className="py-3 text-right"><button onClick={() => editBin(bin)} className="mr-3 text-xs font-semibold text-forest-700">Ubah</button><button onClick={() => window.confirm(`Hapus kontainer ${bin.bin_code}?`) && perform(() => api.delete(`/bins/${bin.bin_id}`), 'Kontainer dihapus.')} className="text-xs font-semibold text-rose-600">Hapus</button></td></tr>)}</tbody></table></div>
-                </Panel>
+                <div className="overflow-x-auto">
+                    <table className="w-full min-w-[460px] text-left text-sm">
+                      <thead className="text-xs text-stone-400">
+                        <tr>
+                          <th className="pb-3 font-medium">Kode</th>
+                          <th className="pb-3 font-medium">Kapasitas</th>
+                          <th className="pb-3 font-medium">Lokasi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {registeredBins.map((bin) => (
+                          <tr key={bin.bin_id}>
+                            <td className="py-3 font-semibold">{bin.bin_code}</td>
+                            <td className="py-3">{bin.capacity} L</td>
+                            <td className="py-3 text-xs text-stone-500">
+                              {Number(bin.lat).toFixed(4)}, {Number(bin.lng).toFixed(4)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
               </div>
-              <Panel className="h-fit p-5">
-                <SectionHeading title={editingBinId ? 'Ubah kontainer' : 'Tambah kontainer'} description="Lengkapi informasi dan tandai lokasi di peta." />
-                <form onSubmit={submitBin} className="space-y-4">
-                  <Field label="Kode kontainer"><input className={inputClass} maxLength="20" value={binForm.bin_code} onChange={(event) => setBinForm({ ...binForm, bin_code: event.target.value })} required placeholder="Contoh: BAL-003" /></Field>
-                  <Field label="Kapasitas (liter)"><input className={inputClass} type="number" min="1" value={binForm.capacity} onChange={(event) => setBinForm({ ...binForm, capacity: event.target.value })} required /></Field>
-                  <Field label="Status"><select className={inputClass} value={binForm.status} onChange={(event) => setBinForm({ ...binForm, status: event.target.value })}><option value="AVAILABLE">Tersedia</option><option value="FULL">Penuh</option><option value="MAINTENANCE">Perawatan</option></select></Field>
-                  <div className="rounded-xl bg-stone-50 p-3 text-xs text-stone-500">{selectedPoint ? `Lokasi: ${selectedPoint.lat.toFixed(5)}, ${selectedPoint.lng.toFixed(5)}` : 'Belum ada lokasi. Klik peta untuk menentukan titik.'}</div>
-                  <PrimaryButton disabled={loading} className="w-full">{editingBinId ? <Check size={16} /> : <Plus size={16} />}{editingBinId ? 'Simpan perubahan' : 'Tambah kontainer'}</PrimaryButton>
-                  {editingBinId && <SecondaryButton type="button" className="w-full" onClick={resetBinForm}>Batal mengubah</SecondaryButton>}
-                </form>
-              </Panel>
+              
             </div>
           )}
 
@@ -1436,6 +1609,43 @@ function App() {
                     </div>
                     <div className="h-[360px]"><MapView overview={overview} onMapClick={onMapClick} selectedPoint={selectedPoint} /></div>
                   </Panel>
+
+                  <Panel className="p-5">
+  <SectionHeading
+    title="Jadwal & area rute pengangkutan"
+    description="Wilayah yang tercakup rute akan tampil di peta dan jadwalnya tertera di bawah."
+  />
+  {overview.routes?.length ? (
+    <div className="space-y-2.5">
+      {overview.routes.map((route) => (
+        <div
+          key={route.route_id}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50/70 p-3.5"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-100 text-emerald-800">
+              <RouteIcon size={15} />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-ink">{route.route_name}</p>
+              <p className="text-xs text-stone-500">
+                Jadwal: <strong className="text-stone-700">{route.schedule}</strong>
+                {route.officer_name ? ` · Petugas: ${route.officer_name}` : ''}
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+            Aktif di Peta
+          </span>
+        </div>
+      ))}
+    </div>
+  ) : (
+    <EmptyState>
+      Belum ada rute aktif yang ditetapkan Admin.
+    </EmptyState>
+  )}
+</Panel>
                   <Panel className="p-5">
                     <SectionHeading title="Riwayat laporan saya" description={`${myReports.length} laporan terkirim`} />
                     {myReports.length ? (
@@ -1526,7 +1736,21 @@ function App() {
                           {dumpForm.photo?.name || 'Belum ada foto dipilih (maks. 5 MB)'}
                         </p>
                       </Field>
-                      <div className="rounded-xl bg-stone-50 p-3 text-xs text-stone-500">{selectedPoint ? `Koordinat: ${selectedPoint.lat.toFixed(5)}, ${selectedPoint.lng.toFixed(5)}` : 'Lokasi belum dipilih. Klik peta untuk menandai.'}</div>
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 p-3 text-xs text-stone-500">
+                        <span>
+                          {selectedPoint
+                            ? `Koordinat dipilih: ${selectedPoint.lat.toFixed(5)}, ${selectedPoint.lng.toFixed(5)}`
+                            : 'Opsional: tidak perlu klik peta. Bisa pakai GPS atau langsung kirim.'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={useCurrentGpsLocation}
+                          disabled={loading}
+                          className="shrink-0 rounded-lg border border-forest-600/30 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-forest-700 hover:bg-forest-50 disabled:opacity-50"
+                        >
+                          Gunakan Lokasi Saya
+                        </button>
+                      </div>
                       <PrimaryButton disabled={loading} className="w-full"><MapPin size={16} />Kirim laporan</PrimaryButton>
                     </form>
                   </Panel>
