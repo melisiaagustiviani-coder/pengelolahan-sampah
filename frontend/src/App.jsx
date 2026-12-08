@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowUpRight, Check, ChevronRight, ClipboardList, CreditCard, FileImage,
   Leaf, LogOut, MapPin, Menu, Plus, QrCode, Recycle, Route as RouteIcon, Search,
   ShieldCheck, Trash2, Truck, Users, Wallet, X
 } from 'lucide-react';
 import { api, getErrorMessage, getPhotoUrl } from './api.js';
-import MapView from './MapView.jsx';
+import MapView, { INITIAL_REGISTERED_BINS } from './MapView.jsx';
 
 const ADMIN_PAYMENT_INFO = {
   qrisLabel: 'QRIS KAS SAMPAH BALUNIJUK',
@@ -291,6 +291,12 @@ function App() {
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [polygonPoints, setPolygonPoints] = useState([]);
   const [dumpForm, setDumpForm] = useState({ description: '', photo: null });
+  const dumpGalleryInputRef = useRef(null);
+  const dumpCameraInputRef = useRef(null);
+  const dumpVideoRef = useRef(null);
+  const dumpStreamRef = useRef(null);
+  const [dumpCameraOpen, setDumpCameraOpen] = useState(false);
+  const [dumpCameraError, setDumpCameraError] = useState('');
   const [binForm, setBinForm] = useState(emptyBin);
   const [editingBinId, setEditingBinId] = useState(null);
   const [userForm, setUserForm] = useState(emptyUser);
@@ -300,6 +306,13 @@ function App() {
   const [editingDumpId, setEditingDumpId] = useState(null);
   const [cleanupNotes, setCleanupNotes] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // State khusus daftar 6 kontainer terdaftar (3 Pagarawan + 3 Balunijuk) & pengaduan masuk per kontainer
+  const [registeredListOpen, setRegisteredListOpen] = useState(false);
+  const [selectedRegisteredBinId, setSelectedRegisteredBinId] = useState(null);
+  const [binComplaints, setBinComplaints] = useState(() =>
+    Array.isArray(window.__BALUN_IJUK_COMPLAINTS__) ? window.__BALUN_IJUK_COMPLAINTS__ : []
+  );
 
   const [selectedBillId, setSelectedBillId] = useState(null);
   const [payChannel, setPayChannel] = useState('QRIS');
@@ -317,6 +330,123 @@ function App() {
     setErrorNotice(isError);
     window.setTimeout(() => setNotice(''), 4000);
   }, []);
+
+  function stopDumpCameraStream() {
+    if (dumpStreamRef.current) {
+      dumpStreamRef.current.getTracks().forEach((track) => track.stop());
+      dumpStreamRef.current = null;
+    }
+    setDumpCameraOpen(false);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (dumpStreamRef.current) {
+        dumpStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (dumpCameraOpen && dumpVideoRef.current && dumpStreamRef.current) {
+      dumpVideoRef.current.srcObject = dumpStreamRef.current;
+      dumpVideoRef.current.play().catch(() => {});
+    }
+  }, [dumpCameraOpen]);
+
+  async function openDumpCamera() {
+    setDumpCameraError('');
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile) {
+      dumpCameraInputRef.current?.click();
+      return;
+    }
+
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        dumpStreamRef.current = stream;
+        setDumpCameraOpen(true);
+        return;
+      } catch {
+        setDumpCameraError('Kamera tidak dapat diakses langsung, membuka pilihan kamera...');
+      }
+    }
+
+    dumpCameraInputRef.current?.click();
+  }
+
+  function captureDumpPhoto() {
+    const video = dumpVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], `tps-liar-${Date.now()}.jpg`, { type: 'image/jpeg' });
+        setDumpForm((prev) => ({ ...prev, photo: file }));
+        setDumpCameraError('');
+        stopDumpCameraStream();
+      },
+      'image/jpeg',
+      0.9
+    );
+  }
+
+  useEffect(() => {
+    function syncComplaints(event) {
+      if (event?.detail?.allComplaints) {
+        setBinComplaints(event.detail.allComplaints);
+      } else if (Array.isArray(window.__BALUN_IJUK_COMPLAINTS__)) {
+        setBinComplaints([...window.__BALUN_IJUK_COMPLAINTS__]);
+      }
+    }
+    window.addEventListener('balunijuk:complaint-added', syncComplaints);
+    return () => window.removeEventListener('balunijuk:complaint-added', syncComplaints);
+  }, []);
+
+  const registeredBins = useMemo(() => {
+    if (overview?.bins?.length) {
+      return overview.bins.map((b, idx) => {
+        const fallback = INITIAL_REGISTERED_BINS[idx] || INITIAL_REGISTERED_BINS[0];
+        const isBalunijuk = Number(b.lat) <= -2.0615;
+        return {
+          ...fallback,
+          ...b,
+          zone_id: b.zone_id || (isBalunijuk ? 'balunijuk' : 'pagarawan'),
+          area_label: b.area_label || (isBalunijuk ? 'Balunijuk' : 'Pagarawan'),
+          bin_code: b.bin_code || fallback.bin_code,
+          street_name: b.street_name || fallback.street_name
+        };
+      });
+    }
+    return INITIAL_REGISTERED_BINS;
+  }, [overview?.bins]);
+
+  const pagarawanRegisteredBins = useMemo(
+    () => registeredBins.filter((b) => b.zone_id === 'pagarawan'),
+    [registeredBins]
+  );
+
+  const balunijukRegisteredBins = useMemo(
+    () => registeredBins.filter((b) => b.zone_id === 'balunijuk'),
+    [registeredBins]
+  );
+
+  const availableRegisteredCount = useMemo(
+    () => registeredBins.filter((b) => b.status === 'AVAILABLE').length,
+    [registeredBins]
+  );
 
   const refresh = useCallback(async () => {
     if (!session) return;
@@ -502,7 +632,11 @@ function App() {
     perform(
       () => api.post('/dumps', body),
       'Laporan TPS liar berhasil dikirim.',
-      () => { setDumpForm({ description: '', photo: null }); setSelectedPoint(null); }
+      () => {
+        stopDumpCameraStream();
+        setDumpForm({ description: '', photo: null });
+        setSelectedPoint(null);
+      }
     );
   }
 
@@ -668,43 +802,189 @@ function App() {
           </div>
 
           {session.role === 'ADMIN' && (
-            <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <MetricCard
-                label="Menunggu ACC Bayar"
-                value={pendingPaymentsCount}
-                note={`Kas ACC: ${formatRupiah(verifiedTotalAmount)} · Klik buka Pembayaran`}
-                icon={Wallet}
-                tone="orange"
-                active={activeTab === 'Pembayaran'}
-                onClick={() => setActiveTab('Pembayaran')}
-              />
-              <MetricCard
-                label="Kontainer terdaftar"
-                value={stats?.bins.total_bins}
-                note={`${stats?.bins.available_bins || 0} tersedia · Klik buka Kontainer`}
-                icon={Trash2}
-                active={activeTab === 'Kontainer'}
-                onClick={() => setActiveTab('Kontainer')}
-              />
-              <MetricCard
-                label="Laporan TPS liar"
-                value={stats?.dumps.total_reports}
-                note={`${stats?.dumps.reported || 0} perlu ditangani · Klik buka Ringkasan`}
-                icon={MapPin}
-                tone="rose"
-                active={activeTab === 'Ringkasan'}
-                onClick={() => setActiveTab('Ringkasan')}
-              />
-              <MetricCard
-                label="Pengguna sistem"
-                value={stats?.users.total_users}
-                note={`${stats?.users.officers || 0} petugas · Klik buka Pengguna`}
-                icon={Users}
-                tone="blue"
-                active={activeTab === 'Pengguna'}
-                onClick={() => setActiveTab('Pengguna')}
-              />
-            </div>
+            <>
+              <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <MetricCard
+                  label="Menunggu ACC Bayar"
+                  value={pendingPaymentsCount}
+                  note={`Kas ACC: ${formatRupiah(verifiedTotalAmount)} · Klik buka Pembayaran`}
+                  icon={Wallet}
+                  tone="orange"
+                  active={activeTab === 'Pembayaran'}
+                  onClick={() => setActiveTab('Pembayaran')}
+                />
+                <MetricCard
+                  label="Kontainer terdaftar"
+                  value={stats?.bins.total_bins ?? registeredBins.length}
+                  note={`${stats?.bins.available_bins ?? availableRegisteredCount} tersedia · Klik buka Kontainer`}
+                  icon={Trash2}
+                  active={activeTab === 'Kontainer' || registeredListOpen}
+                  onClick={() => {
+                    setActiveTab('Kontainer');
+                    setRegisteredListOpen((prev) => !prev);
+                  }}
+                />
+                <MetricCard
+                  label="Laporan TPS liar"
+                  value={stats?.dumps.total_reports}
+                  note={`${stats?.dumps.reported || 0} perlu ditangani · Klik buka Ringkasan`}
+                  icon={MapPin}
+                  tone="rose"
+                  active={activeTab === 'Ringkasan'}
+                  onClick={() => setActiveTab('Ringkasan')}
+                />
+                <MetricCard
+                  label="Pengguna sistem"
+                  value={stats?.users.total_users}
+                  note={`${stats?.users.officers || 0} petugas · Klik buka Pengguna`}
+                  icon={Users}
+                  tone="blue"
+                  active={activeTab === 'Pengguna'}
+                  onClick={() => setActiveTab('Pengguna')}
+                />
+              </div>
+
+              {registeredListOpen && (
+                <Panel className="mb-6 p-5">
+                  <div className="mb-4 flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-semibold text-ink">
+                        Kontainer Terdaftar ({registeredBins.length})
+                      </h2>
+                      <p className="text-xs text-stone-500">
+                        {pagarawanRegisteredBins.length} di Pagarawan · {balunijukRegisteredBins.length} di Balunijuk — klik kontainer untuk melihat pengaduannya.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisteredListOpen(false);
+                        setSelectedRegisteredBinId(null);
+                      }}
+                      className="text-xs font-semibold text-stone-500 hover:text-ink"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {/* 3 Kontainer Pagarawan */}
+                    <div className="rounded-2xl border border-amber-200/80 bg-amber-50/30 p-3.5">
+                      <p className="mb-2 text-xs font-bold text-amber-950">
+                        Pagarawan ({pagarawanRegisteredBins.length} kontainer)
+                      </p>
+                      <div className="space-y-2">
+                        {pagarawanRegisteredBins.map((bin) => {
+                          const reports = binComplaints.filter(
+                            (c) => String(c.bin_id || c.targetId) === String(bin.bin_id)
+                          );
+                          const isSelected = String(selectedRegisteredBinId) === String(bin.bin_id);
+                          return (
+                            <button
+                              key={bin.bin_id}
+                              type="button"
+                              onClick={() => setSelectedRegisteredBinId(bin.bin_id)}
+                              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                                isSelected
+                                  ? 'border-forest-600 bg-forest-50/70'
+                                  : 'border-stone-200 bg-white hover:border-forest-500'
+                              }`}
+                            >
+                              <div>
+                                <p className="font-semibold text-ink">{bin.bin_code}</p>
+                                <p className="text-[11px] text-stone-500">{bin.street_name}</p>
+                              </div>
+                              <span className={`text-[11px] font-bold ${reports.length > 0 ? 'text-rose-700' : 'text-stone-400'}`}>
+                                {reports.length > 0 ? `${reports.length} pengaduan` : '0 pengaduan'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 3 Kontainer Balunijuk */}
+                    <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/30 p-3.5">
+                      <p className="mb-2 text-xs font-bold text-emerald-950">
+                        Balunijuk ({balunijukRegisteredBins.length} kontainer)
+                      </p>
+                      <div className="space-y-2">
+                        {balunijukRegisteredBins.map((bin) => {
+                          const reports = binComplaints.filter(
+                            (c) => String(c.bin_id || c.targetId) === String(bin.bin_id)
+                          );
+                          const isSelected = String(selectedRegisteredBinId) === String(bin.bin_id);
+                          return (
+                            <button
+                              key={bin.bin_id}
+                              type="button"
+                              onClick={() => setSelectedRegisteredBinId(bin.bin_id)}
+                              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                                isSelected
+                                  ? 'border-forest-600 bg-forest-50/70'
+                                  : 'border-stone-200 bg-white hover:border-forest-500'
+                              }`}
+                            >
+                              <div>
+                                <p className="font-semibold text-ink">{bin.bin_code}</p>
+                                <p className="text-[11px] text-stone-500">{bin.street_name}</p>
+                              </div>
+                              <span className={`text-[11px] font-bold ${reports.length > 0 ? 'text-rose-700' : 'text-stone-400'}`}>
+                                {reports.length > 0 ? `${reports.length} pengaduan` : '0 pengaduan'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {selectedRegisteredBinId && (
+                    <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs">
+                      {(() => {
+                        const chosenBin = registeredBins.find(
+                          (b) => String(b.bin_id) === String(selectedRegisteredBinId)
+                        );
+                        const chosenReports = binComplaints.filter(
+                          (c) => String(c.bin_id || c.targetId) === String(selectedRegisteredBinId)
+                        );
+                        return (
+                          <>
+                            <p className="font-bold text-ink">
+                              Pengaduan · {chosenBin?.area_label} · {chosenBin?.bin_code}
+                            </p>
+                            {chosenReports.length > 0 ? (
+                              <div className="mt-2 space-y-2">
+                                {chosenReports.map((item) => (
+                                  <div key={item.id} className="rounded-lg border border-stone-200 bg-white p-2.5">
+                                    <div className="flex items-center justify-between font-semibold text-ink">
+                                      <span>Pelapor: {item.reporterName}</span>
+                                      {item.createdAt && <span className="text-[11px] text-stone-400">{item.createdAt}</span>}
+                                    </div>
+                                    <p className="mt-1 text-stone-700">{item.description}</p>
+                                    {item.photoPreview && (
+                                      <img
+                                        src={item.photoPreview}
+                                        alt="Bukti foto pengaduan warga"
+                                        className="mt-2 h-28 w-full max-w-xs rounded-lg object-cover"
+                                      />
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="mt-1 text-stone-500">
+                                Belum ada pengaduan warga di kontainer ini.
+                              </p>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </Panel>
+              )}
+            </>
           )}
 
           {session.role === 'ADMIN' && activeTab === 'Ringkasan' && (
@@ -734,8 +1014,8 @@ function App() {
                   <div className="h-[380px]"><MapView overview={overview} onMapClick={onMapClick} selectedPoint={selectedPoint} /></div>
                 </Panel>
                 <Panel className="p-5">
-                  <SectionHeading title="Daftar kontainer" description={`${overview.bins.length} titik terdaftar`} />
-                  <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs text-stone-400"><tr><th className="pb-3 font-medium">Kode</th><th className="pb-3 font-medium">Kapasitas</th><th className="pb-3 font-medium">Status</th><th className="pb-3 font-medium">Lokasi</th><th className="pb-3" /></tr></thead><tbody className="divide-y divide-stone-100">{overview.bins.map((bin) => <tr key={bin.bin_id}><td className="py-3 font-semibold">{bin.bin_code}</td><td className="py-3">{bin.capacity} L</td><td className="py-3"><StatusBadge status={bin.status} /></td><td className="py-3 text-xs text-stone-500">{Number(bin.lat).toFixed(4)}, {Number(bin.lng).toFixed(4)}</td><td className="py-3 text-right"><button onClick={() => editBin(bin)} className="mr-3 text-xs font-semibold text-forest-700">Ubah</button><button onClick={() => window.confirm(`Hapus kontainer ${bin.bin_code}?`) && perform(() => api.delete(`/bins/${bin.bin_id}`), 'Kontainer dihapus.')} className="text-xs font-semibold text-rose-600">Hapus</button></td></tr>)}</tbody></table></div>
+                  <SectionHeading title="Daftar kontainer" description={`${registeredBins.length} titik terdaftar`} />
+                  <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs text-stone-400"><tr><th className="pb-3 font-medium">Kode</th><th className="pb-3 font-medium">Kapasitas</th><th className="pb-3 font-medium">Status</th><th className="pb-3 font-medium">Lokasi</th><th className="pb-3" /></tr></thead><tbody className="divide-y divide-stone-100">{registeredBins.map((bin) => <tr key={bin.bin_id}><td className="py-3 font-semibold">{bin.bin_code}</td><td className="py-3">{bin.capacity} L</td><td className="py-3"><StatusBadge status={bin.status} /></td><td className="py-3 text-xs text-stone-500">{Number(bin.lat).toFixed(4)}, {Number(bin.lng).toFixed(4)}</td><td className="py-3 text-right"><button onClick={() => editBin(bin)} className="mr-3 text-xs font-semibold text-forest-700">Ubah</button><button onClick={() => window.confirm(`Hapus kontainer ${bin.bin_code}?`) && perform(() => api.delete(`/bins/${bin.bin_id}`), 'Kontainer dihapus.')} className="text-xs font-semibold text-rose-600">Hapus</button></td></tr>)}</tbody></table></div>
                 </Panel>
               </div>
               <Panel className="h-fit p-5">
@@ -1143,7 +1423,7 @@ function App() {
                   </form>
                 )}
               </Panel>
-              
+
               <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(310px,.75fr)]">
                 <div className="space-y-5">
                   <Panel className="overflow-hidden">
@@ -1173,7 +1453,79 @@ function App() {
                     <SectionHeading title="Lapor TPS liar" description="Bagikan informasi lokasi sampah." />
                     <form onSubmit={submitDump} className="space-y-4">
                       <Field label="Deskripsi lokasi"><textarea className={`${inputClass} min-h-28 resize-y`} maxLength="2000" value={dumpForm.description} onChange={(event) => setDumpForm({ ...dumpForm, description: event.target.value })} required placeholder="Ceritakan kondisi atau patokan lokasi..." /></Field>
-                      <Field label="Foto bukti"><span className="mt-1.5 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3 hover:border-forest-500"><FileImage className="text-forest-600" size={19} /><span className="min-w-0 flex-1 truncate text-xs text-stone-500">{dumpForm.photo?.name || 'Pilih foto (maks. 5 MB)'}</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" onChange={(event) => setDumpForm({ ...dumpForm, photo: event.target.files?.[0] || null })} required /></span></Field>
+                      <Field label="Foto bukti">
+                        <input
+                          ref={dumpGalleryInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(event) => setDumpForm({ ...dumpForm, photo: event.target.files?.[0] || null })}
+                        />
+                        <input
+                          ref={dumpCameraInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          capture="environment"
+                          className="hidden"
+                          onChange={(event) => setDumpForm({ ...dumpForm, photo: event.target.files?.[0] || null })}
+                        />
+
+                        <div className="mt-1.5 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              stopDumpCameraStream();
+                              dumpGalleryInputRef.current?.click();
+                            }}
+                            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2.5 text-xs font-semibold text-stone-700 hover:border-forest-500 hover:bg-stone-100"
+                          >
+                            <FileImage className="text-forest-600" size={16} />
+                            Pilih Foto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openDumpCamera}
+                            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-forest-600/40 bg-forest-50 px-3 py-2.5 text-xs font-semibold text-forest-800 hover:bg-forest-100"
+                          >
+                            Foto Kamera
+                          </button>
+                        </div>
+
+                        {dumpCameraError && (
+                          <p className="mt-1.5 text-xs text-amber-700">{dumpCameraError}</p>
+                        )}
+
+                        {dumpCameraOpen && (
+                          <div className="mt-2 space-y-2 rounded-xl border border-stone-300 bg-stone-900 p-2">
+                            <video
+                              ref={dumpVideoRef}
+                              playsInline
+                              muted
+                              className="h-40 w-full rounded-lg object-cover"
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={captureDumpPhoto}
+                                className="flex-1 rounded-lg bg-forest-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-forest-700"
+                              >
+                                Jepret Foto
+                              </button>
+                              <button
+                                type="button"
+                                onClick={stopDumpCameraStream}
+                                className="rounded-lg bg-stone-700 px-3 py-1.5 text-xs font-semibold text-stone-200 hover:bg-stone-600"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <p className="mt-1.5 truncate text-xs text-stone-500">
+                          {dumpForm.photo?.name || 'Belum ada foto dipilih (maks. 5 MB)'}
+                        </p>
+                      </Field>
                       <div className="rounded-xl bg-stone-50 p-3 text-xs text-stone-500">{selectedPoint ? `Koordinat: ${selectedPoint.lat.toFixed(5)}, ${selectedPoint.lng.toFixed(5)}` : 'Lokasi belum dipilih. Klik peta untuk menandai.'}</div>
                       <PrimaryButton disabled={loading} className="w-full"><MapPin size={16} />Kirim laporan</PrimaryButton>
                     </form>
