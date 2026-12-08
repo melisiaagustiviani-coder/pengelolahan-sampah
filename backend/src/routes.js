@@ -93,6 +93,31 @@ function getImageUrl(filename) {
   return filename ? `/uploads/${encodeURIComponent(filename)}` : null;
 }
 
+function formatBillingMonthDate(monthInput) {
+  if (typeof monthInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(monthInput.trim())) {
+    return monthInput.trim();
+  }
+  if (typeof monthInput === 'string' && /^\d{4}-\d{2}$/.test(monthInput.trim())) {
+    return `${monthInput.trim()}-01`;
+  }
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-01`;
+}
+
+async function ensureCurrentMonthBill(residentId) {
+  await pool.execute(
+    `INSERT IGNORE INTO monthly_bills
+       (resident_id, billing_month, amount, due_date, status, bill_description, created_by)
+     VALUES (
+       ?, DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01'), 25000, NULL, 'UNPAID',
+       CONCAT('Iuran kebersihan bulanan (', DATE_FORMAT(CURRENT_DATE(), '%Y-%m'), ')'), NULL
+     )`,
+    [residentId]
+  );
+}
+
 router.post(['/auth/login', '/login'], asyncHandler(async (req, res) => {
   const fullName = requiredText(req.body.full_name, 'Nama lengkap', 100);
   const phone = requiredText(req.body.phone_number, 'Nomor telepon', 15);
@@ -163,6 +188,7 @@ router.post(['/auth/login', '/login'], asyncHandler(async (req, res) => {
   );
   const residentUser = residentUsers[0];
 
+  await ensureCurrentMonthBill(residentUser.user_id);
   await recordActivity(pool, residentUser, 'LOGIN', 'Login Warga berhasil.');
   return res.json({
     user: {
@@ -257,6 +283,9 @@ router.post('/users', requireUser('ADMIN'), asyncHandler(async (req, res) => {
     'INSERT INTO users (full_name, phone_number, role) VALUES (?, ?, ?)',
     [fullName, phone, role]
   );
+  if (role === 'RESIDENT') {
+    await ensureCurrentMonthBill(result.insertId);
+  }
   await recordActivity(pool, req.user, 'USER_CREATED', `Pengguna ${fullName} ditambahkan dengan role ${role}.`);
   res.status(201).json({ user_id: result.insertId, full_name: fullName, phone_number: phone, role });
 }));
@@ -280,6 +309,9 @@ router.put('/users/:id', requireUser('ADMIN'), asyncHandler(async (req, res) => 
   );
   if (!result.affectedRows && !(await recordExists('users', 'user_id', id))) {
     return res.status(404).json({ message: 'Pengguna tidak ditemukan.' });
+  }
+  if (role === 'RESIDENT') {
+    await ensureCurrentMonthBill(id);
   }
   await recordActivity(pool, req.user, 'USER_UPDATED', `Data pengguna ${fullName} (ID ${id}) diperbarui.`);
   res.json({ user_id: id, full_name: fullName, phone_number: phone, role });
@@ -541,20 +573,8 @@ router.delete('/routes/:id', requireUser('ADMIN'), asyncHandler(async (req, res)
   await recordActivity(pool, req.user, 'ROUTE_DELETED', `Rute ${route.route_name} dihapus.`);
   res.status(204).end();
 }));
-function formatBillingMonthDate(monthInput) {
-  if (typeof monthInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(monthInput.trim())) {
-    return monthInput.trim();
-  }
-  if (typeof monthInput === 'string' && /^\d{4}-\d{2}$/.test(monthInput.trim())) {
-    return `${monthInput.trim()}-01`;
-  }
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}-01`;
-}
-
 router.get('/bills/mine', requireUser('RESIDENT'), asyncHandler(async (req, res) => {
+  await ensureCurrentMonthBill(req.user.user_id);
   const [bills] = await pool.execute(
     `SELECT b.bill_id, b.resident_id, b.billing_month, b.amount, b.due_date, b.status, b.bill_description,
             p.payment_id, p.payment_method, p.payment_status, p.proof_url, p.payment_reference, p.notes, p.paid_at, p.verified_at
@@ -772,6 +792,7 @@ function formatBillingMonthDate(monthInput) {
 }
 
 router.get('/bills/mine', requireUser('RESIDENT'), asyncHandler(async (req, res) => {
+  await ensureCurrentMonthBill(req.user.user_id);
   const [bills] = await pool.execute(
     `SELECT b.bill_id, b.resident_id, b.billing_month, b.amount, b.due_date, b.status, b.bill_description,
             p.payment_id, p.payment_method, p.payment_status, p.proof_url, p.payment_reference, p.notes, p.paid_at, p.verified_at
