@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowUpRight, Check, ChevronRight, ClipboardList, CreditCard, FileImage,
-  Leaf, LogOut, MapPin, Menu, Plus, QrCode, Recycle, Route as RouteIcon, Search,
+  Leaf, LogOut, MapPin, Menu, Plus, QrCode, Route as RouteIcon, Search,
   ShieldCheck, Trash2, Truck, Users, Wallet, X
 } from 'lucide-react';
 import { api, getErrorMessage, getPhotoUrl } from './api.js';
@@ -176,7 +176,7 @@ function Login({ onLogin, message, setMessage }) {
           <div className="absolute -right-20 top-24 h-80 w-80 rounded-full border border-white/10" />
           <div className="absolute -right-4 top-40 h-56 w-56 rounded-full border border-white/10" />
           <div className="relative flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10"><Recycle size={23} /></div>
+            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10"><Leaf size={23} /></div>
             <span className="text-sm font-bold tracking-wide">BALUNIJUK BERSIH</span>
           </div>
           <div className="relative max-w-md">
@@ -192,7 +192,7 @@ function Login({ onLogin, message, setMessage }) {
         </div>
         <div className="flex items-center px-6 py-10 sm:px-12 md:px-12">
           <div className="mx-auto w-full max-w-sm">
-            <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-2xl bg-forest-50 text-forest-700 md:hidden"><Recycle size={25} /></div>
+            <div className="mb-8 flex h-12 w-12 items-center justify-center rounded-2xl bg-forest-50 text-forest-700 md:hidden"><Leaf size={25} /></div>
             <p className="text-sm font-semibold text-forest-600">Selamat datang</p>
             <h2 className="mt-2 text-3xl font-semibold tracking-tight text-ink">Masuk ke sistem</h2>
             <p className="mt-2 text-sm leading-6 text-stone-500">Masukkan nama lengkap dan nomor telepon. Akun Warga akan dibuat otomatis jika belum terdaftar.</p>
